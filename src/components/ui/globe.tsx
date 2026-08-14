@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Color, Fog, PerspectiveCamera, Scene, Vector3 } from "three";
+import { Color, Fog, Group, PerspectiveCamera, Scene, Vector3 } from "three";
 import ThreeGlobe from "three-globe";
 import { Canvas, extend, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
@@ -65,9 +65,17 @@ interface WorldProps {
     data: Position[];
 }
 
+type GlobePoint = {
+    lat: number;
+    lng: number;
+    size: number;
+    color: string;
+    order: number;
+};
+
 export function Globe({ globeConfig, data }: WorldProps) {
     const globeRef = useRef<ThreeGlobe | null>(null);
-    const groupRef = useRef(null);
+    const groupRef = useRef<Group>(null);
     const [isInitialized, setIsInitialized] = useState(false);
 
     const defaultProps = {
@@ -91,7 +99,7 @@ export function Globe({ globeConfig, data }: WorldProps) {
     useEffect(() => {
         if (!globeRef.current && groupRef.current) {
             globeRef.current = new ThreeGlobe();
-            (groupRef.current as any).add(globeRef.current);
+            groupRef.current.add(globeRef.current);
             setIsInitialized(true);
         }
     }, []);
@@ -137,7 +145,7 @@ export function Globe({ globeConfig, data }: WorldProps) {
 
         const maxConnections = Math.max(...Object.values(connectionCount));
 
-        const points: { lat: number; lng: number; size: number; color: string; order: number }[] = [];
+        const points: GlobePoint[] = [];
         arcs.forEach((arc) => {
             const startKey = `${arc.start.lat},${arc.start.lng}`;
             const endKey = `${arc.end.lat},${arc.end.lng}`;
@@ -184,23 +192,26 @@ export function Globe({ globeConfig, data }: WorldProps) {
         // 4. Apply points and arcs to globe
         globeRef.current
             .pointsData(filteredPoints)
-            .pointColor((e: any) => e.color)
+            .pointColor((e: object) => (e as GlobePoint).color)
             .pointsMerge(true)
             .pointAltitude(0.0)
-            .pointRadius((e: any) => e.size)
+            .pointRadius((e) => (e as GlobePoint).size)
             .pointResolution(40);
 
         globeRef.current
             .arcsData(arcs)
-            .arcStartLat((d: any) => d.start.lat)
-            .arcStartLng((d: any) => d.start.lng)
-            .arcEndLat((d: any) => d.end.lat)
-            .arcEndLng((d: any) => d.end.lng)
-            .arcColor((e: any) => e.color ?? colors[Math.floor(Math.random() * colors.length)])
-            .arcAltitude((e: any) => calcArcAltitude(e.start, e.end, 0.05, 0.35))
+            .arcStartLat((d) => (d as Position).start.lat)
+            .arcStartLng((d) => (d as Position).start.lng)
+            .arcEndLat((d) => (d as Position).end.lat)
+            .arcEndLng((d) => (d as Position).end.lng)
+            .arcColor((e: object) => (e as Position).color ?? colors[Math.floor(Math.random() * colors.length)])
+            .arcAltitude((e) => {
+                const { start, end } = e as Position;
+                return calcArcAltitude(start, end, 0.05, 0.35);
+            })
             .arcStroke(() => [0.32, 0.28, 0.3][Math.round(Math.random() * 2)])
             .arcDashLength(defaultProps.arcLength)
-            .arcDashInitialGap((e: any) => e.order)
+            .arcDashInitialGap((e) => (e as Position & { order?: number }).order ?? 0)
             .arcDashGap(15)
             .arcDashAnimateTime(() => defaultProps.arcTime);
 
@@ -212,7 +223,7 @@ export function Globe({ globeConfig, data }: WorldProps) {
                     color: "#F6BE18"
                 }
             ])
-            .ringColor((t: number) => "#F6BE18")
+            .ringColor(() => "#F6BE18")
             .ringMaxRadius(defaultProps.maxRings)
             .ringPropagationSpeed(RING_PROPAGATION_SPEED)
             .ringRepeatPeriod(
@@ -271,7 +282,7 @@ export function WebGLRendererConfig() {
         gl.setPixelRatio(window.devicePixelRatio);
         gl.setSize(size.width, size.height);
         gl.setClearColor(0xffaaff, 0);
-    }, []);
+    }, [gl, size.width, size.height]);
 
     return null;
 }
