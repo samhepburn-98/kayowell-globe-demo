@@ -1,8 +1,8 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Color, Fog, Group, PerspectiveCamera, Scene, Vector3 } from "three";
 import ThreeGlobe from "three-globe";
-import { Canvas, extend, useThree } from "@react-three/fiber";
+import { Canvas, extend } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import countries from "@/assets/globe.json";
 
@@ -35,7 +35,6 @@ export type Position = {
 };
 
 export type GlobeConfig = {
-    pointSize?: number;
     globeColor?: string;
     showAtmosphere?: boolean;
     atmosphereColor?: string;
@@ -45,16 +44,13 @@ export type GlobeConfig = {
     shininess?: number;
     polygonColor?: string;
     ambientLight?: string;
-    directionalLeftLight?: string;
-    directionalTopLight?: string;
-    pointLight?: string;
     arcTime?: number;
     arcLength?: number;
-    rings?: number;
     maxRings?: number;
-    initialPosition?: {
+    highlight?: {
         lat: number;
         lng: number;
+        color: string;
     };
     autoRotate?: boolean;
     autoRotateSpeed?: number;
@@ -79,7 +75,6 @@ export function Globe({ globeConfig, data }: WorldProps) {
     const [isInitialized, setIsInitialized] = useState(false);
 
     const defaultProps = {
-        pointSize: 1,
         atmosphereColor: "#ffffff",
         showAtmosphere: true,
         atmosphereAltitude: 0.1,
@@ -90,7 +85,6 @@ export function Globe({ globeConfig, data }: WorldProps) {
         shininess: 0.9,
         arcTime: 2000,
         arcLength: 0.9,
-        rings: 1,
         maxRings: 3,
         ...globeConfig,
     };
@@ -116,9 +110,8 @@ export function Globe({ globeConfig, data }: WorldProps) {
         };
         globeMaterial.color = new Color(defaultProps.globeColor);
         globeMaterial.emissive = new Color(defaultProps.emissive);
-        globeMaterial.emissiveIntensity = 0.4;
-        // globeMaterial.emissiveIntensity = defaultProps.emissiveIntensity || 0.1;
-        globeMaterial.shininess = defaultProps.shininess || 0.9;
+        globeMaterial.emissiveIntensity = defaultProps.emissiveIntensity;
+        globeMaterial.shininess = defaultProps.shininess;
     }, [
         isInitialized,
         defaultProps.globeColor,
@@ -132,8 +125,13 @@ export function Globe({ globeConfig, data }: WorldProps) {
         if (!globeRef.current || !isInitialized || !data) return;
 
         const arcs = data;
+        const highlight = defaultProps.highlight;
+        const pointColorFor = (p: { lat: number; lng: number }, fallback: string) =>
+            highlight && p.lat === highlight.lat && p.lng === highlight.lng
+                ? highlight.color
+                : fallback;
 
-        // 1. Count connections per location
+        // Count connections per location so busier hubs render as larger points
         const connectionCount: Record<string, number> = {};
         arcs.forEach((arc) => {
             const startKey = `${arc.start.lat},${arc.start.lng}`;
@@ -159,7 +157,7 @@ export function Globe({ globeConfig, data }: WorldProps) {
                 lat: arc.start.lat,
                 lng: arc.start.lng,
                 size: startRadius,
-                color: arc.start.lat === 51.515808 ? "#F6BE18" : color,
+                color: pointColorFor(arc.start, color),
                 order: 1,
             });
 
@@ -167,12 +165,12 @@ export function Globe({ globeConfig, data }: WorldProps) {
                 lat: arc.end.lat,
                 lng: arc.end.lng,
                 size: endRadius,
-                color: arc.end.lat === 51.515808 ? "#F6BE18" : color,
+                color: pointColorFor(arc.end, color),
                 order: 1,
             });
         });
 
-        // 3. Remove duplicate points (keep largest size)
+        // Remove duplicate points (keep largest size)
         const filteredPoints = points.filter((v, i, a) => {
             const idx = a.findIndex((v2) => v2.lat === v.lat && v2.lng === v.lng);
             if (idx === i) return true;
@@ -182,14 +180,13 @@ export function Globe({ globeConfig, data }: WorldProps) {
 
         globeRef.current
             .hexPolygonsData(countries.features)
-            .hexPolygonResolution(4) // Make 4
+            .hexPolygonResolution(4)
             .hexPolygonMargin(0.6)
             .showAtmosphere(defaultProps.showAtmosphere)
             .atmosphereColor(defaultProps.atmosphereColor)
             .atmosphereAltitude(defaultProps.atmosphereAltitude)
             .hexPolygonColor(() => defaultProps.polygonColor);
 
-        // 4. Apply points and arcs to globe
         globeRef.current
             .pointsData(filteredPoints)
             .pointColor((e: object) => (e as GlobePoint).color)
@@ -211,89 +208,41 @@ export function Globe({ globeConfig, data }: WorldProps) {
             })
             .arcStroke(() => [0.32, 0.28, 0.3][Math.round(Math.random() * 2)])
             .arcDashLength(defaultProps.arcLength)
-            .arcDashInitialGap((e) => (e as Position & { order?: number }).order ?? 0)
             .arcDashGap(15)
             .arcDashAnimateTime(() => defaultProps.arcTime);
 
-
         globeRef.current
-            .ringsData([
-                { //London
-                    lat: 51.515808, lng: -0.176782,
-                    color: "#F6BE18"
-                }
-            ])
-            .ringColor(() => "#F6BE18")
+            .ringsData(highlight ? [{ lat: highlight.lat, lng: highlight.lng }] : [])
+            .ringColor(() => highlight?.color ?? "#ffffff")
             .ringMaxRadius(defaultProps.maxRings)
             .ringPropagationSpeed(RING_PROPAGATION_SPEED)
-            .ringRepeatPeriod(
-                1000
-            );
+            .ringRepeatPeriod(1000);
     }, [
         isInitialized,
         data,
-        defaultProps.pointSize,
         defaultProps.showAtmosphere,
         defaultProps.atmosphereColor,
         defaultProps.atmosphereAltitude,
         defaultProps.polygonColor,
         defaultProps.arcLength,
         defaultProps.arcTime,
-        defaultProps.rings,
         defaultProps.maxRings,
+        defaultProps.highlight,
     ]);
-
-    // Handle rings animation with cleanup
-    // useEffect(() => {
-    //     if (!globeRef.current || !isInitialized || !data) return;
-    //
-    //     const interval = setInterval(() => {
-    //         if (!globeRef.current) return;
-    //
-    //         const newNumbersOfRings = genRandomNumbers(
-    //             0,
-    //             data.length,
-    //             Math.floor((data.length * 4) / 5),
-    //         );
-    //
-    //         const ringsData = data
-    //             .filter((d, i) => newNumbersOfRings.includes(i))
-    //             .map((d) => ({
-    //                 lat: d.start.lat,
-    //                 lng: d.start.lng,
-    //                 color: d.color,
-    //             }));
-    //
-    //         globeRef.current.ringsData(ringsData);
-    //     }, 2000);
-    //
-    //     return () => {
-    //         clearInterval(interval);
-    //     };
-    // }, [isInitialized, data]);
 
     return <group ref={groupRef}/>;
 }
 
-export function WebGLRendererConfig() {
-    const { gl, size } = useThree();
-
-    useEffect(() => {
-        gl.setPixelRatio(window.devicePixelRatio);
-        gl.setSize(size.width, size.height);
-        gl.setClearColor(0xffaaff, 0);
-    }, [gl, size.width, size.height]);
-
-    return null;
-}
-
 export function World(props: WorldProps) {
     const { globeConfig } = props;
-    const scene = new Scene();
-    scene.fog = new Fog(0xffffff, 400, 2000);
+    const scene = useMemo(() => {
+        const s = new Scene();
+        s.fog = new Fog(0xffffff, 400, 2000);
+        return s;
+    }, []);
+    const camera = useMemo(() => new PerspectiveCamera(50, aspect, 180, 1800), []);
     return (
-        <Canvas scene={scene} camera={new PerspectiveCamera(50, aspect, 180, 1800)}>
-            <WebGLRendererConfig/>
+        <Canvas scene={scene} camera={camera}>
             <ambientLight color={globeConfig.ambientLight} intensity={0.6}/>
             <directionalLight color="#ffffff" position={new Vector3(400, 200, 400)} intensity={0.5}/>
             <directionalLight color="#ffffff" position={new Vector3(-400, 200, 400)} intensity={0.5}/>
@@ -301,11 +250,6 @@ export function World(props: WorldProps) {
             <directionalLight color="#ffffff" position={new Vector3(-400, 200, 0)} intensity={0.5}/>
             <directionalLight color="#ffffff" position={new Vector3(0, 400, 0)} intensity={0.5}/>
             <directionalLight color="#ffffff" position={new Vector3(400, 0, 400)} intensity={0.5}/>
-            {/*<pointLight*/}
-            {/*    color={globeConfig.pointLight}*/}
-            {/*    position={new Vector3(-200, 500, 200)}*/}
-            {/*    intensity={0.8}*/}
-            {/*/>*/}
             <Globe {...props} />
             <OrbitControls
                 enablePan={false}
